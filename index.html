@@ -12,6 +12,12 @@
   #crosshair::before, #crosshair::after { content: ''; position: absolute; background: rgba(255, 50, 50, 0.9); }
   #crosshair::before { top: 8px; left: 0; width: 18px; height: 2px; }
   #crosshair::after { top: 0; left: 8px; width: 2px; height: 18px; }
+
+  /* 上部カラーパレット */
+  #palette { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 10px; background: rgba(0,0,0,0.6); padding: 8px 14px; border-radius: 30px; z-index: 15; }
+  .swatch { width: 32px; height: 32px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.4); cursor: pointer; transition: transform 0.15s; }
+  .swatch.active { border: 3px solid #fff; transform: scale(1.2); box-shadow: 0 0 10px rgba(255,255,255,0.8); }
+
   #joy { position: absolute; bottom: 35px; left: 35px; width: 130px; height: 130px; background: rgba(255,255,255,0.2); border: 2px solid rgba(255,255,255,0.5); border-radius: 50%; z-index: 10; }
   #knob { position: absolute; top: 50%; left: 50%; width: 54px; height: 54px; background: rgba(255,255,255,0.85); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
   #btns { position: absolute; bottom: 35px; right: 25px; display: flex; flex-direction: column; gap: 14px; align-items: flex-end; z-index: 10; }
@@ -25,6 +31,7 @@
 <body>
 <canvas id="c"></canvas>
 <div id="crosshair"></div>
+<div id="palette"></div>
 <div id="joy"><div id="knob"></div></div>
 <div id="btns">
   <div class="btn" id="b-jump">ジャンプ</div>
@@ -37,11 +44,32 @@ let W, H;
 const resize = () => { W = cvs.width = innerWidth; H = cvs.height = innerHeight; };
 window.addEventListener('resize', resize); resize();
 
-let px = 0, py = 2, pz = 6, yaw = 0, pitch = -0.15, vy = 0, grounded = true;
+// プレイヤー状態（pyは目線の高さ、身長1.8）
+let px = 0, py = 1.8, pz = 6, yaw = 0, pitch = -0.15, vy = 0, grounded = true;
+const eyeHeight = 1.8, playerRadius = 0.32;
 const blocks = [];
-const colors = ['#4cc9f0', '#4361ee', '#f72585', '#7209b7', '#ff9f1c'];
 
-// 3D→2D投影（右向き＝yaw増加、上向き＝pitch増加に統一）
+// カラーパレット生成
+const colors = ['#4cc9f0', '#4361ee', '#f72585', '#ff9f1c', '#2ec4b6', '#ffd166', '#8338ec', '#333333'];
+let selectedColor = colors[0];
+const paletteEl = document.getElementById('palette');
+
+colors.forEach((col, i) => {
+  const sw = document.createElement('div');
+  sw.className = 'swatch' + (i === 0 ? ' active' : '');
+  sw.style.background = col;
+  const pick = e => {
+    e.preventDefault(); e.stopPropagation();
+    selectedColor = col;
+    document.querySelectorAll('.swatch').forEach(el => el.classList.remove('active'));
+    sw.classList.add('active');
+  };
+  sw.addEventListener('touchstart', pick, { passive: false });
+  sw.addEventListener('mousedown', pick);
+  paletteEl.appendChild(sw);
+});
+
+// 3D→2D投影
 function proj(x, y, z) {
   let dx = x - px, dy = y - py, dz = z - pz;
   let cy = Math.cos(yaw), sy = Math.sin(yaw);
@@ -59,7 +87,7 @@ function getTarget() {
   let dy = Math.sin(pitch);
   let dz = Math.cos(yaw) * Math.cos(pitch);
   let lastEmpty = null;
-  for (let d = 1.2; d <= 14; d += 0.2) {
+  for (let d = 1.1; d <= 14; d += 0.15) {
     let gx = Math.round(px + dx * d);
     let gy = Math.floor(py + dy * d);
     let gz = Math.round(pz + dz * d);
@@ -71,13 +99,43 @@ function getTarget() {
   return { hit: null, place: null };
 }
 
+// 当たり判定（横方向の衝突＆足元の高さ計算）
+function collidesHorizontal(nx, ny, nz) {
+  const feetY = ny - eyeHeight;
+  const headY = ny + 0.15;
+  return blocks.some(b => {
+    const overlapX = Math.abs(nx - b.x) < (0.5 + playerRadius);
+    const overlapZ = Math.abs(nz - b.z) < (0.5 + playerRadius);
+    // 足元より高い位置にあるブロックと重なる場合は壁としてぶつかる
+    const overlapY = headY > (b.y + 0.05) && feetY < (b.y + 0.95);
+    return overlapX && overlapZ && overlapY;
+  });
+}
+
+function getFloorHeight(nx, ny, nz) {
+  const feetY = ny - eyeHeight;
+  let maxFloor = 0; // 元の白い床の高さは0
+  blocks.forEach(b => {
+    const overlapX = Math.abs(nx - b.x) < (0.5 + playerRadius * 0.85);
+    const overlapZ = Math.abs(nz - b.z) < (0.5 + playerRadius * 0.85);
+    // ブロックの上面（b.y + 1）が足元付近以下にあるならその上に乗れる
+    if (overlapX && overlapZ && feetY >= (b.y + 0.85)) {
+      maxFloor = Math.max(maxFloor, b.y + 1);
+    }
+  });
+  return maxFloor;
+}
+
 // ボタンアクション
-const doJump = () => { if (grounded) { vy = 0.24; grounded = false; } };
+const doJump = () => { if (grounded) { vy = 0.25; grounded = false; } };
 const doPlace = () => {
   const t = getTarget();
-  if (t.place && t.place.y >= 0 && !blocks.some(b => b.x === t.place.x && b.y === t.place.y && b.z === t.place.z)) {
-    blocks.push({ ...t.place, color: colors[blocks.length % colors.length] });
-  }
+  if (!t.place || t.place.y < 0) return;
+  if (blocks.some(b => b.x === t.place.x && b.y === t.place.y && b.z === t.place.z)) return;
+  // 自分の体と重なる位置には置けないようにする
+  const feetY = py - eyeHeight;
+  if (Math.abs(px - t.place.x) < 0.75 && Math.abs(pz - t.place.z) < 0.75 && py + 0.1 > t.place.y && feetY < t.place.y + 0.9) return;
+  blocks.push({ ...t.place, color: selectedColor });
 };
 const doDel = () => {
   const t = getTarget();
@@ -91,7 +149,7 @@ const bind = (id, fn) => {
 };
 bind('b-jump', doJump); bind('b-place', doPlace); bind('b-del', doDel);
 
-// 操作性の改善：左スティックと右スワイプの完全分離
+// 操作（左スティック・右スワイプ）
 const joy = document.getElementById('joy'), knob = document.getElementById('knob');
 let jId = null, lId = null, lx = 0, ly = 0, jx = 0, jy = 0;
 
@@ -118,28 +176,20 @@ const endJoy = e => {
 };
 joy.addEventListener('touchend', endJoy); joy.addEventListener('touchcancel', endJoy);
 
-// 視点スワイプ（スティック以外の画面タッチで反応）
 cvs.addEventListener('touchstart', e => {
   e.preventDefault();
-  for (let t of e.changedTouches) {
-    if (lId === null && t.identifier !== jId) {
-      lId = t.identifier; lx = t.clientX; ly = t.clientY;
-    }
+  for (let t of e.changedTouches) if (lId === null && t.identifier !== jId) {
+    lId = t.identifier; lx = t.clientX; ly = t.clientY;
   }
 }, { passive: false });
-
 cvs.addEventListener('touchmove', e => {
   e.preventDefault();
-  for (let t of e.changedTouches) {
-    if (t.identifier === lId) {
-      // 右にスワイプで右向き、上にスワイプで上向き
-      yaw += (t.clientX - lx) * 0.0055;
-      pitch = Math.max(-1.35, Math.min(1.35, pitch - (t.clientY - ly) * 0.0055));
-      lx = t.clientX; ly = t.clientY;
-    }
+  for (let t of e.changedTouches) if (t.identifier === lId) {
+    yaw += (t.clientX - lx) * 0.0055;
+    pitch = Math.max(-1.35, Math.min(1.35, pitch - (t.clientY - ly) * 0.0055));
+    lx = t.clientX; ly = t.clientY;
   }
 }, { passive: false });
-
 const endLook = e => { for (let t of e.changedTouches) if (t.identifier === lId) lId = null; };
 cvs.addEventListener('touchend', endLook); cvs.addEventListener('touchcancel', endLook);
 
@@ -166,19 +216,29 @@ function drawCube(x, y, z, color, isGuide) {
 function loop() {
   requestAnimationFrame(loop);
 
-  // スティックの倒し具合に応じた滑らかな移動（デッドゾーン付き）
+  // X・Z軸ごとに独立して壁判定を行い、壁沿いに滑れるようにする
   let fwd = Math.abs(jy) > 0.1 ? -jy : 0;
   let str = Math.abs(jx) > 0.1 ? jx : 0;
-  px += (Math.sin(yaw) * fwd + Math.cos(yaw) * str) * 0.13;
-  pz += (Math.cos(yaw) * fwd - Math.sin(yaw) * str) * 0.13;
+  let mx = (Math.sin(yaw) * fwd + Math.cos(yaw) * str) * 0.13;
+  let mz = (Math.cos(yaw) * fwd - Math.sin(yaw) * str) * 0.13;
 
-  vy -= 0.013; py += vy;
-  if (py <= 2) { py = 2; vy = 0; grounded = true; }
+  if (!collidesHorizontal(px + mx, py, pz)) px += mx;
+  if (!collidesHorizontal(px, py, pz + mz)) pz += mz;
 
-  // 背景（そのままの紺色）
+  // 重力とブロック上面への着地判定
+  vy -= 0.013;
+  py += vy;
+  const floorY = getFloorHeight(px, py, pz) + eyeHeight;
+  if (py <= floorY) {
+    py = floorY;
+    vy = 0;
+    grounded = true;
+  } else {
+    grounded = false;
+  }
+
+  // 背景と白い床
   ctx.fillStyle = '#1a1a2e'; ctx.fillRect(0, 0, W, H);
-
-  // 白い床タイル（-16 〜 +16 の範囲を白いパネルと薄いグレーの枠線で描画）
   for (let gx = -16; gx < 16; gx += 2) {
     for (let gz = -16; gz < 16; gz += 2) {
       let p1 = proj(gx, 0, gz), p2 = proj(gx+2, 0, gz), p3 = proj(gx+2, 0, gz+2), p4 = proj(gx, 0, gz+2);
@@ -186,11 +246,8 @@ function loop() {
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.lineTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y);
         ctx.closePath();
-        ctx.fillStyle = '#f8f9fa'; // 白い床
-        ctx.fill();
-        ctx.strokeStyle = '#ced4da'; // タイル目地
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        ctx.fillStyle = '#f8f9fa'; ctx.fill();
+        ctx.strokeStyle = '#ced4da'; ctx.lineWidth = 1; ctx.stroke();
       }
     }
   }
@@ -199,7 +256,6 @@ function loop() {
   [...blocks].sort((a, b) => Math.hypot(b.x-px, b.z-pz) - Math.hypot(a.x-px, a.z-pz))
     .forEach(b => drawCube(b.x, b.y + 0.5, b.z, b.color, false));
 
-  // 照準先の赤い配置ガイド枠
   const t = getTarget();
   if (t.place) drawCube(t.place.x, t.place.y + 0.5, t.place.z, null, true);
 }
