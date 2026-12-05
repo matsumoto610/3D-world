@@ -48,7 +48,7 @@ let px = 0, py = 1.8, pz = 8, yaw = 0, pitch = -0.15, vy = 0, grounded = true;
 const eyeHeight = 1.8, playerRadius = 0.32;
 const blocks = new Array();
 
-// カラーパレット生成（9番目に白いブロックを追加）
+// カラーパレット生成（1〜9番）
 const colors = new Array('#4cc9f0', '#4361ee', '#f72585', '#ff9f1c', '#2ec4b6', '#ffd166', '#8338ec', '#333333', '#ffffff');
 let selectedColor = colors.at(0);
 const paletteEl = document.getElementById('palette');
@@ -72,12 +72,22 @@ colors.forEach((col, i) => {
   swatches.push(sw);
 });
 
-// 牛のモブデータ（複数頭をタイル上に配置）
+// 牛のモブデータ（3頭）
 const cows = new Array(
   { x: -3, z: -2, yaw: 0.5, timer: 60, walking: true },
   { x: 4, z: 1, yaw: 2.2, timer: 90, walking: false },
   { x: 0, z: -6, yaw: -1.1, timer: 40, walking: true }
 );
+
+// 牛とブロックの当たり判定（突き抜け防止）
+function cowHitsBlock(nx, nz) {
+  const cowRadius = 0.55;
+  return blocks.some(b => {
+    if (b.y > 1) return false;
+    return Math.abs(nx - b.x) < (0.5 + cowRadius) &&
+           Math.abs(nz - b.z) < (0.5 + cowRadius);
+  });
+}
 
 function updateCows() {
   const limit = 14.5;
@@ -92,8 +102,8 @@ function updateCows() {
       const speed = 0.022;
       let nx = cow.x + Math.sin(cow.yaw) * speed;
       let nz = cow.z + Math.cos(cow.yaw) * speed;
-      if (nx < -limit || nx > limit || nz < -limit || nz > limit) {
-        cow.yaw += Math.PI * 0.75;
+      if (nx < -limit || nx > limit || nz < -limit || nz > limit || cowHitsBlock(nx, nz)) {
+        cow.yaw += Math.PI * 0.6 + (Math.random() - 0.5) * 0.8;
       } else {
         cow.x = nx;
         cow.z = nz;
@@ -132,7 +142,7 @@ function getTarget() {
   return { hit: null, place: null };
 }
 
-// 当たり判定
+// プレイヤーの当たり判定
 function collidesHorizontal(nx, ny, nz) {
   const feetY = ny - eyeHeight, headY = ny + 0.15;
   return blocks.some(b => {
@@ -162,6 +172,7 @@ const doPlace = () => {
   if (blocks.some(b => b.x === t.place.x && b.y === t.place.y && b.z === t.place.z)) return;
   const feetY = py - eyeHeight;
   if (Math.abs(px - t.place.x) < 0.75 && Math.abs(pz - t.place.z) < 0.75 && py + 0.1 > t.place.y && feetY < t.place.y + 0.9) return;
+  if (t.place.y <= 1 && cows.some(c => Math.abs(c.x - t.place.x) < 0.95 && Math.abs(c.z - t.place.z) < 0.95)) return;
   blocks.push({ ...t.place, color: selectedColor });
 };
 const doDel = () => {
@@ -220,7 +231,7 @@ cvs.addEventListener('touchmove', e => {
 const endLook = e => { for (let t of e.changedTouches) if (t.identifier === lId) lId = null; };
 cvs.addEventListener('touchend', endLook); cvs.addEventListener('touchcancel', endLook);
 
-// キーボード＆PCマウス操作対応（数字キー1〜9で色変更）
+// キーボード＆PCマウス操作対応
 const keys = {};
 window.addEventListener('keydown', e => {
   keys[e.code] = true;
@@ -255,28 +266,38 @@ function shadeColor(hex, factor) {
   return `rgb(${r},${g},${b})`;
 }
 
-// 任意のサイズの直方体を描画
-function drawBox(x, y, z, sx, sy, sz, color, isGuide) {
-  const v = new Array(
-    proj(x-sx,y-sy,z-sz), proj(x+sx,y-sy,z-sz), proj(x+sx,y+sy,z-sz), proj(x-sx,y+sy,z-sz),
-    proj(x-sx,y-sy,z+sz), proj(x+sx,y-sy,z+sz), proj(x+sx,y+sy,z+sz), proj(x-sx,y+sy,z+sz)
+// 回転対応の直方体描画（背面カリングにより透けない）
+function drawRotatedBox(cx, cy, cz, sx, sy, sz, rotY, color, isGuide) {
+  const cos = Math.cos(rotY), sin = Math.sin(rotY);
+  const local = new Array(
+    {x:-sx,y:-sy,z:-sz}, {x:sx,y:-sy,z:-sz}, {x:sx,y:sy,z:-sz}, {x:-sx,y:sy,z:-sz},
+    {x:-sx,y:-sy,z:sz},  {x:sx,y:-sy,z:sz},  {x:sx,y:sy,z:sz},  {x:-sx,y:sy,z:sz}
   );
+  const world = local.map(p => ({
+    x: cx + p.x * cos + p.z * sin,
+    y: cy + p.y,
+    z: cz - p.x * sin + p.z * cos
+  }));
+  const v = world.map(p => proj(p.x, p.y, p.z));
   if (v.some(p => !p)) return;
 
   const faces = new Array(
-    { idx: new Array(0,1,2,3), vis: pz < z - sz, shade: 0.85 },
-    { idx: new Array(5,4,7,6), vis: pz > z + sz, shade: 0.85 },
-    { idx: new Array(4,0,3,7), vis: px < x - sx, shade: 0.72 },
-    { idx: new Array(1,5,6,2), vis: px > x + sx, shade: 0.72 },
-    { idx: new Array(3,2,6,7), vis: py > y + sy, shade: 1.00 },
-    { idx: new Array(4,5,1,0), vis: py < y - sy, shade: 0.55 }
+    { idx: new Array(0,1,2,3), nx: -sin, ny: 0,  nz: -cos, shade: 0.85 },
+    { idx: new Array(5,4,7,6), nx: sin,  ny: 0,  nz: cos,  shade: 0.85 },
+    { idx: new Array(4,0,3,7), nx: -cos, ny: 0,  nz: sin,  shade: 0.72 },
+    { idx: new Array(1,5,6,2), nx: cos,  ny: 0,  nz: -sin, shade: 0.72 },
+    { idx: new Array(3,2,6,7), nx: 0,    ny: 1,  nz: 0,    shade: 1.00 },
+    { idx: new Array(4,5,1,0), nx: 0,    ny: -1, nz: 0,    shade: 0.55 }
   );
 
   ctx.lineWidth = isGuide ? 2.5 : 1;
   ctx.strokeStyle = isGuide ? '#ff3333' : '#1a1a1a';
 
   faces.forEach(f => {
-    if (!isGuide && !f.vis) return;
+    const p0 = world.at(f.idx.at(0));
+    const dot = (px - p0.x) * f.nx + (py - p0.y) * f.ny + (pz - p0.z) * f.nz;
+    if (!isGuide && dot <= 0) return;
+
     ctx.beginPath();
     f.idx.forEach((vi, i) => {
       const pt = v.at(vi);
@@ -291,25 +312,31 @@ function drawBox(x, y, z, sx, sy, sz, color, isGuide) {
   });
 }
 
-// 牛のモブ描画
-function drawCow(cow) {
+// 牛の各パーツを描画リストに追加
+function addCowParts(cow, list) {
   const c = Math.cos(cow.yaw), s = Math.sin(cow.yaw);
-  const rot = (lx, lz) => ({ x: cow.x + lx * c + lz * s, z: cow.z - lx * s + lz * c });
+  const addPart = (lx, ly, lz, sx, sy, sz, col) => {
+    const wx = cow.x + lx * c + lz * s;
+    const wz = cow.z - lx * s + lz * c;
+    const depth = (wx - px) * Math.sin(yaw) * Math.cos(pitch) +
+                  (ly - py) * Math.sin(pitch) +
+                  (wz - pz) * Math.cos(yaw) * Math.cos(pitch);
+    list.push({ cx: wx, cy: ly, cz: wz, sx, sy, sz, rotY: cow.yaw, color: col, depth });
+  };
 
-  const legPos = new Array(rot(-0.22, 0.35), rot(0.22, 0.35), rot(-0.22, -0.35), rot(0.22, -0.35));
-  legPos.forEach(p => drawBox(p.x, 0.2, p.z, 0.1, 0.2, 0.1, '#4a3525', false));
+  addPart(-0.20, 0.22,  0.34, 0.09, 0.22, 0.09, '#4a3525');
+  addPart( 0.20, 0.22,  0.34, 0.09, 0.22, 0.09, '#4a3525');
+  addPart(-0.20, 0.22, -0.34, 0.09, 0.22, 0.09, '#4a3525');
+  addPart( 0.20, 0.22, -0.34, 0.09, 0.22, 0.09, '#4a3525');
 
-  drawBox(cow.x, 0.65, cow.z, 0.34, 0.28, 0.52, '#f1f3f5', false);
-  const spot = rot(0.05, -0.05);
-  drawBox(spot.x, 0.68, spot.z, 0.35, 0.2, 0.25, '#2b2d42', false);
+  addPart(0,     0.66,  0,    0.32, 0.26, 0.48, '#f8f9fa');
+  addPart(-0.18, 0.70, -0.10, 0.16, 0.18, 0.22, '#2b2d42');
+  addPart( 0.18, 0.64,  0.15, 0.16, 0.16, 0.20, '#2b2d42');
 
-  const head = rot(0, 0.65);
-  drawBox(head.x, 0.85, head.z, 0.22, 0.22, 0.22, '#f1f3f5', false);
-  const snout = rot(0, 0.86);
-  drawBox(snout.x, 0.78, snout.z, 0.16, 0.1, 0.08, '#ffb5a7', false);
-  const hornL = rot(-0.22, 0.65), hornR = rot(0.22, 0.65);
-  drawBox(hornL.x, 1.08, hornL.z, 0.04, 0.08, 0.04, '#adb5bd', false);
-  drawBox(hornR.x, 1.08, hornR.z, 0.04, 0.08, 0.04, '#adb5bd', false);
+  addPart(0,     0.86,  0.66, 0.22, 0.22, 0.20, '#f8f9fa');
+  addPart(0,     0.78,  0.88, 0.16, 0.09, 0.05, '#ffb5a7');
+  addPart(-0.22, 1.10,  0.64, 0.04, 0.08, 0.04, '#adb5bd');
+  addPart( 0.22, 1.10,  0.64, 0.04, 0.08, 0.04, '#adb5bd');
 }
 
 // メインループ
@@ -348,18 +375,20 @@ function loop() {
     }
   }
 
-  const renderList = new Array();
-  blocks.forEach(b => renderList.push({ type: 'block', data: b, dist: Math.hypot(b.x - px, b.z - pz) }));
-  cows.forEach(c => renderList.push({ type: 'cow', data: c, dist: Math.hypot(c.x - px, c.z - pz) }));
-  renderList.sort((a, b) => b.dist - a.dist);
-
-  renderList.forEach(item => {
-    if (item.type === 'block') drawBox(item.data.x, item.data.y + 0.5, item.data.z, 0.5, 0.5, 0.5, item.data.color, false);
-    else drawCow(item.data);
+  const drawQueue = new Array();
+  blocks.forEach(b => {
+    const depth = (b.x - px) * Math.sin(yaw) * Math.cos(pitch) +
+                  (b.y + 0.5 - py) * Math.sin(pitch) +
+                  (b.z - pz) * Math.cos(yaw) * Math.cos(pitch);
+    drawQueue.push({ cx: b.x, cy: b.y + 0.5, cz: b.z, sx: 0.5, sy: 0.5, sz: 0.5, rotY: 0, color: b.color, depth });
   });
+  cows.forEach(cow => addCowParts(cow, drawQueue));
+
+  drawQueue.sort((a, b) => b.depth - a.depth);
+  drawQueue.forEach(p => drawRotatedBox(p.cx, p.cy, p.cz, p.sx, p.sy, p.sz, p.rotY, p.color, false));
 
   const t = getTarget();
-  if (t.place) drawBox(t.place.x, t.place.y + 0.5, t.place.z, 0.5, 0.5, 0.5, null, true);
+  if (t.place) drawRotatedBox(t.place.x, t.place.y + 0.5, t.place.z, 0.5, 0.5, 0.5, 0, null, true);
 }
 loop();
 </script>
