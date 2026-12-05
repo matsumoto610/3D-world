@@ -46,17 +46,17 @@ window.addEventListener('resize', resize); resize();
 
 let px = 0, py = 1.8, pz = 6, yaw = 0, pitch = -0.15, vy = 0, grounded = true;
 const eyeHeight = 1.8, playerRadius = 0.32;
-const blocks = [];
+const blocks = new Array();
 
 // カラーパレット生成（1〜8の番号付き）
-const colors = ['#4cc9f0', '#4361ee', '#f72585', '#ff9f1c', '#2ec4b6', '#ffd166', '#8338ec', '#333333'];
-let selectedColor = colors[0];
+const colors = new Array('#4cc9f0', '#4361ee', '#f72585', '#ff9f1c', '#2ec4b6', '#ffd166', '#8338ec', '#333333');
+let selectedColor = colors.at(0);
 const paletteEl = document.getElementById('palette');
-const swatches = [];
+const swatches = new Array();
 
 function selectColor(index) {
   if (index < 0 || index >= colors.length) return;
-  selectedColor = colors[index];
+  selectedColor = colors.at(index);
   swatches.forEach((el, i) => el.classList.toggle('active', i === index));
 }
 
@@ -161,7 +161,7 @@ const moveJoy = t => {
 
 joy.addEventListener('touchstart', e => {
   e.preventDefault(); e.stopPropagation();
-  if (jId === null) { jId = e.changedTouches[0].identifier; moveJoy(e.changedTouches[0]); }
+  if (jId === null) { jId = e.changedTouches.item(0).identifier; moveJoy(e.changedTouches.item(0)); }
 }, { passive: false });
 joy.addEventListener('touchmove', e => {
   e.preventDefault(); e.stopPropagation();
@@ -228,20 +228,21 @@ function shadeColor(hex, factor) {
 
 // 立方体描画（手前の見える面だけを描画）
 function drawCube(x, y, z, color, isGuide) {
-  const s = 0.5, v = [
+  const s = 0.5;
+  const v = new Array(
     proj(x-s,y-s,z-s), proj(x+s,y-s,z-s), proj(x+s,y+s,z-s), proj(x-s,y+s,z-s),
     proj(x-s,y-s,z+s), proj(x+s,y-s,z+s), proj(x+s,y+s,z+s), proj(x-s,y+s,z+s)
-  ];
+  );
   if (v.some(p => !p)) return;
 
-  const faces = [
-    { idx:, vis: pz < z - s, shade: 0.85 },
-    { idx:, vis: pz > z + s, shade: 0.85 },
-    { idx:, vis: px < x - s, shade: 0.72 },
-    { idx:, vis: px > x + s, shade: 0.72 },
-    { idx:, vis: py > y + s, shade: 1.00 },
-    { idx:, vis: py < y - s, shade: 0.55 }
-  ];
+  const faces = new Array(
+    { idx: new Array(0,1,2,3), vis: pz < z - s, shade: 0.85 },
+    { idx: new Array(5,4,7,6), vis: pz > z + s, shade: 0.85 },
+    { idx: new Array(4,0,3,7), vis: px < x - s, shade: 0.72 },
+    { idx: new Array(1,5,6,2), vis: px > x + s, shade: 0.72 },
+    { idx: new Array(3,2,6,7), vis: py > y + s, shade: 1.00 },
+    { idx: new Array(4,5,1,0), vis: py < y - s, shade: 0.55 }
+  );
 
   ctx.lineWidth = isGuide ? 2.5 : 1;
   ctx.strokeStyle = isGuide ? '#ff3333' : '#1a1a1a';
@@ -249,7 +250,10 @@ function drawCube(x, y, z, color, isGuide) {
   faces.forEach(f => {
     if (!isGuide && !f.vis) return;
     ctx.beginPath();
-    f.idx.forEach((vi, i) => i ? ctx.lineTo(v[vi].x, v[vi].y) : ctx.moveTo(v[vi].x, v[vi].y));
+    f.idx.forEach((vi, i) => {
+      const pt = v.at(vi);
+      i ? ctx.lineTo(pt.x, pt.y) : ctx.moveTo(pt.x, pt.y);
+    });
     ctx.closePath();
     if (!isGuide) {
       ctx.fillStyle = shadeColor(color, f.shade);
@@ -293,7 +297,7 @@ function loop() {
     }
   }
 
-  [...blocks].sort((a, b) => Math.hypot(b.x-px, b.z-pz) - Math.hypot(a.x-px, a.z-pz))
+  new Array(...blocks).sort((a, b) => Math.hypot(b.x-px, b.z-pz) - Math.hypot(a.x-px, a.z-pz))
     .forEach(b => drawCube(b.x, b.y + 0.5, b.z, b.color, false));
 
   const t = getTarget();
