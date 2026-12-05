@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>3D Block World</title>
+<style>
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  body { margin: 0; overflow: hidden; background: #1a1a2e; touch-action: none; font-family: sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #crosshair { position: absolute; top: 50%; left: 50%; width: 16px; height: 16px; transform: translate(-50%, -50%); pointer-events: none; }
+  #crosshair::before, #crosshair::after { content: ''; position: absolute; background: rgba(255,255,255,0.8); }
+  #crosshair::before { top: 7px; left: 0; width: 16px; height: 2px; }
+  #crosshair::after { top: 0; left: 7px; width: 2px; height: 16px; }
+  #joy { position: absolute; bottom: 30px; left: 30px; width: 120px; height: 120px; background: rgba(255,255,255,0.15); border: 2px solid rgba(255,255,255,0.35); border-radius: 50%; }
+  #knob { position: absolute; top: 50%; left: 50%; width: 50px; height: 50px; background: rgba(255,255,255,0.7); border-radius: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+  #btns { position: absolute; bottom: 30px; right: 25px; display: flex; flex-direction: column; gap: 12px; align-items: flex-end; }
+  .btn { width: 70px; height: 70px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.4); color: #fff; font-size: 14px; font-weight: bold; display: flex; justify-content: center; align-items: center; }
+  .btn:active { transform: scale(0.92); }
+  #b-jump { background: rgba(46, 204, 113, 0.7); }
+  #b-place { background: rgba(0, 150, 255, 0.7); }
+  #b-del { background: rgba(233, 69, 96, 0.7); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="crosshair"></div>
+<div id="joy"><div id="knob"></div></div>
+<div id="btns">
+  <div class="btn" id="b-jump">ジャンプ</div>
+  <div class="btn" id="b-place">配置</div>
+  <div class="btn" id="b-del">削除</div>
+</div>
+<script>
+const cvs = document.getElementById('c'), ctx = cvs.getContext('2d');
+let W, H;
+const resize = () => { W = cvs.width = innerWidth; H = cvs.height = innerHeight; };
+window.addEventListener('resize', resize); resize();
+
+// プレイヤー状態とブロック一覧
+let px = 0, py = 2, pz = 6, yaw = 0, pitch = 0, vy = 0, grounded = true;
+const blocks = []; // {x, y, z, color}
+const colors = ['#4cc9f0', '#4361ee', '#f72585', '#7209b7', '#4ea8de'];
+
+// 3D座標を2D画面座標へ変換
+function proj(x, y, z) {
+  let dx = x - px, dy = y - py, dz = z - pz;
+  let cy = Math.cos(-yaw), sy = Math.sin(-yaw);
+  let x1 = dx * cy - dz * sy, z1 = dx * sy + dz * cy;
+  let cp = Math.cos(-pitch), sp = Math.sin(-pitch);
+  let y2 = dy * cp - z1 * sp, z2 = dy * sp + z1 * cp;
+  if (z2 <= 0.1) return null;
+  let f = (H * 0.8) / z2;
+  return { x: W / 2 + x1 * f, y: H / 2 - y2 * f, z: z2 };
+}
+
+// 視線の先のターゲット座標（床またはブロック）を計算
+function getTarget() {
+  let dx = -Math.sin(yaw) * Math.cos(pitch);
+  let dy = Math.sin(pitch);
+  let dz = Math.cos(yaw) * Math.cos(pitch);
+  let lastEmpty = null;
+  for (let d = 1.5; d <= 12; d += 0.25) {
+    let gx = Math.round(px + dx * d);
+    let gy = Math.floor(py + dy * d);
+    let gz = Math.round(pz + dz * d);
+    if (gy < 0) return { hit: null, place: lastEmpty || { x: gx, y: 0, z: gz } };
+    let hit = blocks.find(b => b.x === gx && b.y === gy && b.z === gz);
+    if (hit) return { hit, place: lastEmpty };
+    lastEmpty = { x: gx, y: gy, z: gz };
+  }
+  return { hit: null, place: null };
+}
+
+// ボタン処理（ジャンプ・配置・削除）
+const doJump = () => { if (grounded) { vy = 0.22; grounded = false; } };
+const doPlace = () => {
+  const t = getTarget();
+  if (t.place && t.place.y >= 0 && !blocks.some(b => b.x === t.place.x && b.y === t.place.y && b.z === t.place.z)) {
+    blocks.push({ ...t.place, color: colors[blocks.length % colors.length] });
+  }
+};
+const doDel = () => {
+  const t = getTarget();
+  if (t.hit) blocks.splice(blocks.indexOf(t.hit), 1);
+};
+
+const bind = (id, fn) => {
+  const el = document.getElementById(id);
+  el.addEventListener('touchstart', e => { e.preventDefault(); fn(); });
+  el.addEventListener('mousedown', fn);
+};
+bind('b-jump', doJump); bind('b-place', doPlace); bind('b-del', doDel);
+
+// 左スティック＆右画面スワイプ操作
+const joy = document.getElementById('joy'), knob = document.getElementById('knob');
+let jId = null, lId = null, lx = 0, ly = 0, jx = 0, jy = 0;
+
+const moveJoy = t => {
+  const r = joy.getBoundingClientRect(), max = 40;
+  let dx = t.clientX - (r.left + 60), dy = t.clientY - (r.top + 60), dist = Math.hypot(dx, dy);
+  if (dist > max) { dx = dx / dist * max; dy = dy / dist * max; }
+  knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  jx = dx / max; jy = dy / max;
+};
+joy.addEventListener('touchstart', e => { e.preventDefault(); jId = e.changedTouches[0].identifier; moveJoy(e.changedTouches[0]); });
+joy.addEventListener('touchmove', e => { e.preventDefault(); for (let t of e.changedTouches) if (t.identifier === jId) moveJoy(t); });
+const endJoy = e => { for (let t of e.changedTouches) if (t.identifier === jId) { jId = null; jx = jy = 0; knob.style.transform = 'translate(-50%,-50%)'; } };
+joy.addEventListener('touchend', endJoy); joy.addEventListener('touchcancel', endJoy);
+
+cvs.addEventListener('touchstart', e => { for (let t of e.changedTouches) if (lId === null) { lId = t.identifier; lx = t.clientX; ly = t.clientY; } });
+cvs.addEventListener('touchmove', e => {
+  e.preventDefault();
+  for (let t of e.changedTouches) if (t.identifier === lId) {
+    yaw -= (t.clientX - lx) * 0.006;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch - (t.clientY - ly) * 0.006));
+    lx = t.clientX; ly = t.clientY;
+  }
+});
+const endLook = e => { for (let t of e.changedTouches) if (t.identifier === lId) lId = null; };
+cvs.addEventListener('touchend', endLook); cvs.addEventListener('touchcancel', endLook);
+
+// 立方体（ブロック）の描画
+function drawCube(x, y, z, color, isGuide) {
+  const s = 0.5, v = [
+    proj(x-s,y-s,z-s), proj(x+s,y-s,z-s), proj(x+s,y+s,z-s), proj(x-s,y+s,z-s),
+    proj(x-s,y-s,z+s), proj(x+s,y-s,z+s), proj(x+s,y+s,z+s), proj(x-s,y+s,z+s)
+  ];
+  if (v.some(p => !p)) return;
+  const faces = [[0,1,2,3],[5,4,7,6],[4,0,3,7],[1,5,6,2],[3,2,6,7],[4,5,1,0]];
+  ctx.lineWidth = isGuide ? 2 : 1;
+  ctx.strokeStyle = isGuide ? 'rgba(255,255,255,0.8)' : '#111';
+  faces.forEach((f, idx) => {
+    ctx.beginPath();
+    f.forEach((vi, i) => i ? ctx.lineTo(v[vi].x, v[vi].y) : ctx.moveTo(v[vi].x, v[vi].y));
+    ctx.closePath();
+    if (!isGuide) { ctx.fillStyle = color; ctx.globalAlpha = idx === 4 ? 1 : 0.75; ctx.fill(); }
+    ctx.globalAlpha = 1; ctx.stroke();
+  });
+}
+
+// メインループ
+function loop() {
+  requestAnimationFrame(loop);
+  // 移動と重力
+  let fwd = -jy, str = jx;
+  px += (-Math.sin(yaw) * fwd + Math.cos(yaw) * str) * 0.12;
+  pz += (Math.cos(yaw) * fwd + Math.sin(yaw) * str) * 0.12;
+  vy -= 0.012; py += vy;
+  if (py <= 2) { py = 2; vy = 0; grounded = true; }
+
+  // 背景と地面グリッドの描画
+  ctx.fillStyle = '#16213e'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = '#2a3d66'; ctx.lineWidth = 1;
+  for (let i = -20; i <= 20; i += 2) {
+    let p1 = proj(i, 0, -20), p2 = proj(i, 0, 20);
+    if (p1 && p2) { ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke(); }
+    let p3 = proj(-20, 0, i), p4 = proj(20, 0, i);
+    if (p3 && p4) { ctx.beginPath(); ctx.moveTo(p3.x, p3.y); ctx.lineTo(p4.x, p4.y); ctx.stroke(); }
+  }
+
+  // 奥から手前の順にブロックを描画
+  [...blocks].sort((a, b) => Math.hypot(b.x-px, b.z-pz) - Math.hypot(a.x-px, a.z-pz))
+    .forEach(b => drawCube(b.x, b.y + 0.5, b.z, b.color, false));
+
+  // 配置予定地のガイド枠
+  const t = getTarget();
+  if (t.place) drawCube(t.place.x, t.place.y + 0.5, t.place.z, null, true);
+}
+loop();
+</script>
+</body>
+</html>
