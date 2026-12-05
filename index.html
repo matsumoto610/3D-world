@@ -6,8 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="3D Block">
-<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%231a1a2e'/%3E%3Cpolygon points='50,18 82,36 50,54 18,36' fill='%23ffffff'/%3E%3Cpolygon points='18,36 50,54 50,86 18,68' fill='%23d8dee9'/%3E%3Cpolygon points='50,54 82,36 82,68 50,86' fill='%23adb5bd'/%3E%3C/svg%3E">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%231a1a2e'/%3E%3Cpolygon points='50,18 82,36 50,54 18,36' fill='%23ffffff'/%3E%3Cpolygon points='18,36 50,54 50,86 18,68' fill='%23d8dee9'/%3E%3Cpolygon points='50,54 82,36 82,68 50,86' fill='%23adb5bd'/%3E%3C/svg%3E">
+<link id="apple-icon" rel="apple-touch-icon" sizes="180x180">
 <title>3D Block World</title>
 <style>
   * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -397,6 +396,15 @@ function loop() {
   if (t.place) drawRotatedBox(t.place.x, t.place.y + 0.5, t.place.z, 0.5, 0.5, 0.5, 0, null, true);
 }
 loop();
+ // 白いキューブアイコン（PNG）を生成してセット
+const ic = document.createElement('canvas'); ic.width = ic.height = 180;
+const ig = ic.getContext('2d');
+ig.fillStyle = '#1a1a2e'; ig.fillRect(0, 0, 180, 180);
+ig.beginPath(); ig.moveTo(90, 32); ig.lineTo(142, 62); ig.lineTo(90, 92); ig.lineTo(38, 62); ig.fillStyle = '#ffffff'; ig.fill();
+ig.beginPath(); ig.moveTo(38, 62); ig.lineTo(90, 92); ig.lineTo(90, 152); ig.lineTo(38, 122); ig.fillStyle = '#d8dee9'; ig.fill();
+ig.beginPath(); ig.moveTo(90, 92); ig.lineTo(142, 62); ig.lineTo(142, 122); ig.lineTo(90, 152); ig.fillStyle = '#adb5bd'; ig.fill();
+document.getElementById('apple-icon').href = ic.toDataURL('image/png');
+
 </script>
 </body>
 </html>
